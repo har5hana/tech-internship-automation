@@ -1,0 +1,52 @@
+{
+  "categories": {
+    "data_analytics": {
+      "label": "Data & Analytics",
+      "roles": ["Data Analyst Intern", "Business Analyst Intern", "Business Intelligence Intern", "BI Developer Intern", "Data Analytics Intern", "Product Analyst Intern", "Marketing Data Analyst Intern", "Operations Analyst Intern", "SQL Developer Intern", "Reporting Analyst Intern", "MIS Analyst Intern", "Analytics Engineer Intern", "Decision Science Intern", "Data Visualization Intern"],
+      "keywords": ["data analyst", "business analyst", "business intelligence", "bi developer", "data analytics", "product analyst", "marketing data", "operations analyst", "sql developer", "reporting analyst", "mis analyst", "analytics engineer", "decision science", "data visualization", "power bi", "tableau", "excel", "sql"]
+    },
+    "ai_ml": {
+      "label": "Artificial Intelligence & Machine Learning",
+      "roles": ["AI Engineer Intern", "Artificial Intelligence Intern", "Machine Learning Engineer Intern", "Machine Learning Intern", "Deep Learning Intern", "Generative AI Intern", "LLM Engineer Intern", "NLP Engineer Intern", "Computer Vision Intern", "Applied AI Intern", "AI Research Intern", "MLOps Intern", "AI Automation Intern", "Prompt Engineering Intern", "Intelligent Automation Intern", "RAG Engineer Intern", "Agentic AI Intern"],
+      "keywords": ["ai engineer", "artificial intelligence", "machine learning", "deep learning", "generative ai", "llm engineer", "nlp engineer", "computer vision", "applied ai", "ai research", "ai automation", "intelligent automation", "mlops", "prompt engineering", "rag engineer", "agentic ai", "pytorch", "scikit-learn", "ollama"]
+    },
+    "data_science": {
+      "label": "Data Science",
+      "roles": ["Data Scientist Intern", "Data Science Intern", "Decision Scientist Intern", "Applied Scientist Intern"],
+      "keywords": ["data scientist", "data science", "decision scientist", "applied scientist", "statistics", "predictive modeling", "predictive modelling", "experimentation", "scikit-learn"]
+    },
+    "data_engineering": {
+      "label": "Data Engineering & Big Data",
+      "roles": ["Data Engineer Intern", "Big Data Engineer Intern", "ETL Developer Intern", "Data Pipeline Engineer Intern", "Analytics Engineer Intern", "Database Developer Intern", "Cloud Data Engineer Intern", "Spark Developer Intern", "Data Platform Intern", "Data Infrastructure Intern", "Data Warehouse Intern"],
+      "keywords": ["data engineer", "big data", "etl developer", "data pipeline", "analytics engineer", "database developer", "cloud data", "spark developer", "data platform", "data infrastructure", "data warehouse", "airflow", "kafka", "spark"]
+    },
+    "software": {
+      "label": "Software Development & Engineering",
+      "roles": ["Software Developer Intern", "Software Engineer Intern", "Python Developer Intern", "Java Developer Intern", "Backend Developer Intern", "Frontend Developer Intern", "Full Stack Developer Intern", "Web Developer Intern", "Application Developer Intern", "API Developer Intern", "Django Developer Intern", "React Developer Intern", "Node.js Developer Intern", "JavaScript Developer Intern", "Systems Software Intern", "Platform Engineering Intern", "Developer Tools Intern"],
+      "keywords": ["software developer", "software engineer", "python developer", "java developer", "backend developer", "frontend developer", "full stack", "web developer", "application developer", "api developer", "django", "react developer", "node.js", "javascript developer", "systems software", "platform engineering", "developer tools"]
+    },
+    "full_stack": {"label": "Full Stack Development", "roles": ["Full Stack Developer Intern", "Web Developer Intern"], "keywords": ["full stack", "web developer", "react", "node.js", "django", "rest api"]},
+    "backend": {"label": "Backend & APIs", "roles": ["Backend Developer Intern", "API Developer Intern", "Python Backend Intern"], "keywords": ["backend", "api developer", "fastapi", "django rest", "express", "rest api"]},
+    "cloud_devops": {
+      "label": "Cloud, DevOps & Infrastructure",
+      "roles": ["Cloud Engineer Intern", "AWS Intern", "Azure Intern", "Google Cloud Intern", "DevOps Engineer Intern", "Site Reliability Engineering Intern", "Infrastructure Engineer Intern", "Kubernetes Intern", "Docker/Containerization Intern", "CI/CD Engineer Intern", "Cloud Automation Intern"],
+      "keywords": ["cloud engineer", "aws intern", "azure intern", "google cloud", "devops", "site reliability", "infrastructure engineer", "kubernetes", "docker", "ci/cd", "cloud automation"]
+    },
+    "cybersecurity": {
+      "label": "Cybersecurity & Networking",
+      "roles": ["Cybersecurity Intern", "Security Engineer Intern", "Information Security Intern", "Application Security Intern", "SOC Analyst Intern", "Network Engineer Intern", "Security Operations Intern", "Vulnerability Assessment Intern", "Ethical Hacking Intern"],
+      "keywords": ["cybersecurity", "security engineer", "information security", "application security", "soc analyst", "network engineer", "security operations", "vulnerability assessment", "ethical hacking"]
+    },
+    "emerging": {
+      "label": "Emerging Technology",
+      "roles": ["Blockchain Developer Intern", "Web3 Developer Intern", "IoT Developer Intern", "Embedded Software Intern", "Robotics Software Intern", "AR/VR Developer Intern", "Automation Engineer Intern", "QA Automation Intern", "Software Testing Intern", "Technical Research Intern"],
+      "keywords": ["blockchain", "web3", "iot developer", "embedded software", "robotics software", "ar/vr", "automation engineer", "qa automation", "software testing", "technical research"]
+    },
+    "technical_product": {
+      "label": "Other Technology Roles",
+      "roles": ["Technical Product Intern", "Technical Program Management Intern", "Solutions Engineer Intern", "Technical Consultant Intern", "Research and Development Intern", "Developer Relations Intern", "Technical Support Engineer Intern", "Engineering Intern", "Technology Intern", "Innovation Intern"],
+      "keywords": ["technical product", "technical program", "solutions engineer", "technical consultant", "research and development", "developer relations", "technical support engineer", "engineering intern", "technology intern", "innovation intern"]
+    }
+  },
+  "internship_terms": ["intern", "internship", "industrial training", "graduate trainee", "fresher", "entry level", "summer internship", "trainee"]
+}

@@ -1,0 +1,28 @@
+{
+  "full_name": "Your Name",
+  "email": "you@example.com",
+  "phone": "",
+  "location": "",
+  "preferred_locations": [],
+  "education": [],
+  "availability": "",
+  "internship_duration": "",
+  "skills": [],
+  "github": {
+    "url": "https://github.com/your-username",
+    "verified": false,
+    "source": ""
+  },
+  "portfolio": {
+    "url": "https://your-portfolio.example",
+    "verified": false,
+    "source": ""
+  },
+  "linkedin": {
+    "url": "https://www.linkedin.com/in/your-profile/",
+    "verified": false,
+    "source": ""
+  },
+  "profile_facts_source": "",
+  "signature_title": "Technology Internship Applicant"
+}

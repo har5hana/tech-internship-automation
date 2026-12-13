@@ -1,0 +1,25 @@
+{
+  "skills": [
+    {"name": "Python", "aliases": ["python3"], "categories": ["software", "ai_ml", "data_analytics", "data_science"]},
+    {"name": "JavaScript", "aliases": ["javascript", "js"], "categories": ["software", "full_stack"]},
+    {"name": "Java", "aliases": ["java"], "categories": ["software"]},
+    {"name": "React", "aliases": ["react.js", "reactjs"], "categories": ["software", "full_stack"]},
+    {"name": "Django REST", "aliases": ["django rest framework", "drf"], "categories": ["backend", "full_stack"]},
+    {"name": "FastAPI", "aliases": ["fast api"], "categories": ["backend", "software"]},
+    {"name": "REST APIs", "aliases": ["rest api", "restful api"], "categories": ["backend", "software"]},
+    {"name": "scikit-learn", "aliases": ["sklearn"], "categories": ["ai_ml", "data_science"]},
+    {"name": "PyTorch", "aliases": ["torch"], "categories": ["ai_ml"]},
+    {"name": "SQL", "aliases": ["structured query language"], "categories": ["data_analytics", "data_engineering"]},
+    {"name": "Power BI", "aliases": ["powerbi"], "categories": ["data_analytics"]},
+    {"name": "Tableau", "aliases": [], "categories": ["data_analytics"]},
+    {"name": "Excel", "aliases": ["microsoft excel"], "categories": ["data_analytics"]},
+    {"name": "Docker", "aliases": ["containers"], "categories": ["cloud_devops"]},
+    {"name": "Kubernetes", "aliases": ["k8s"], "categories": ["cloud_devops"]},
+    {"name": "AWS", "aliases": ["amazon web services"], "categories": ["cloud_devops"]},
+    {"name": "Azure", "aliases": ["microsoft azure"], "categories": ["cloud_devops"]},
+    {"name": "MongoDB", "aliases": ["mongodb"], "categories": ["software", "data_engineering"]},
+    {"name": "Node.js", "aliases": ["nodejs"], "categories": ["software", "full_stack"]},
+    {"name": "Ollama", "aliases": [], "categories": ["ai_ml"]},
+    {"name": "LLM", "aliases": ["large language model", "large language models"], "categories": ["ai_ml"]}
+  ]
+}

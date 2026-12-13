@@ -1,0 +1,100 @@
+{
+  "projects": [
+    {
+      "name": "Echo",
+      "description": "Local-first desktop voice-assistant prototype combining speech transcription, Ollama responses and actions, a FastAPI event service, and a React/Electron dashboard.",
+      "technologies": ["Python", "Faster Whisper", "Ollama", "FastAPI", "WebSockets", "React", "Electron"],
+      "skills": ["Python", "speech recognition", "local LLM", "FastAPI", "WebSockets", "React", "Electron"],
+      "repository_url": "https://github.com/damnsunnyy/Echo",
+      "features": ["voice transcription", "local model responses", "allowlisted desktop actions", "live dashboard events"],
+      "achievements": [],
+      "categories": ["ai_ml", "software", "backend", "full_stack", "automation"],
+      "verification_status": "VERIFIED",
+      "source_url": "https://github.com/damnsunnyy/Echo"
+    },
+    {
+      "name": "ModelBench",
+      "description": "Local-first tabular machine-learning benchmark that profiles CSV data, compares models under a reproducible split, and generates portable reports.",
+      "technologies": ["Python", "scikit-learn", "pandas", "NumPy", "JavaScript"],
+      "skills": ["Python", "machine learning", "scikit-learn", "data preprocessing", "model evaluation", "reproducible reporting"],
+      "repository_url": "https://github.com/damnsunnyy/ModelBench",
+      "features": ["leakage-safe preprocessing pipelines", "classification and regression baselines", "optional cross-validation", "HTML and JSON reports"],
+      "achievements": [],
+      "categories": ["ai_ml", "data_analytics", "data_science", "software"],
+      "verification_status": "VERIFIED",
+      "source_url": "https://github.com/damnsunnyy/ModelBench"
+    },
+    {
+      "name": "ApplyDesk",
+      "description": "Personal job-search workspace for role discovery, resume preparation, and application tracking.",
+      "technologies": ["JavaScript", "Supabase", "Gmail API"],
+      "skills": ["JavaScript", "application tracking", "web development"],
+      "repository_url": "https://github.com/damnsunnyy/ApplyDesk",
+      "features": ["job-search workspace", "application tracking", "private profiles"],
+      "achievements": [],
+      "categories": ["software", "full_stack", "automation"],
+      "verification_status": "VERIFIED",
+      "source_url": "https://github.com/damnsunnyy/ApplyDesk"
+    },
+    {
+      "name": "Stanford Dog Breed Recognition",
+      "description": "EfficientNet-B0 image-classification study over 120 Stanford dog breeds, with a saved checkpoint and single-image top-k prediction CLI.",
+      "technologies": ["Python", "PyTorch", "EfficientNet-B0"],
+      "skills": ["Python", "computer vision", "deep learning", "PyTorch", "image classification"],
+      "repository_url": "https://github.com/damnsunnyy/stanford-dog-breed-recognition",
+      "features": ["120-class classification", "saved model checkpoint", "single-image top-k inference"],
+      "achievements": ["Official test split: 82.26% top-1 accuracy and 81.22% macro F1, as documented in the repository."],
+      "categories": ["ai_ml", "computer_vision", "software"],
+      "verification_status": "VERIFIED",
+      "source_url": "https://github.com/damnsunnyy/stanford-dog-breed-recognition"
+    },
+    {
+      "name": "SiteSentry",
+      "description": "Robots-aware website scanner that produces explainable accessibility and SEO checks with portable reports.",
+      "technologies": ["Python"],
+      "skills": ["Python", "web crawling", "HTML", "accessibility", "SEO"],
+      "repository_url": "https://github.com/damnsunnyy/SiteSentry",
+      "features": ["robots-aware scanning", "explainable checks", "HTML and JSON reports"],
+      "achievements": [],
+      "categories": ["software", "backend", "automation", "cybersecurity"],
+      "verification_status": "VERIFIED",
+      "source_url": "https://github.com/damnsunnyy/SiteSentry"
+    },
+    {
+      "name": "TODO Application",
+      "description": "",
+      "technologies": [],
+      "skills": [],
+      "repository_url": "",
+      "features": [],
+      "achievements": [],
+      "categories": [],
+      "verification_status": "UNVERIFIED",
+      "source_url": ""
+    },
+    {
+      "name": "Resume ATS",
+      "description": "",
+      "technologies": [],
+      "skills": [],
+      "repository_url": "",
+      "features": [],
+      "achievements": [],
+      "categories": [],
+      "verification_status": "UNVERIFIED",
+      "source_url": ""
+    },
+    {
+      "name": "Student Management System",
+      "description": "",
+      "technologies": [],
+      "skills": [],
+      "repository_url": "",
+      "features": [],
+      "achievements": [],
+      "categories": [],
+      "verification_status": "UNVERIFIED",
+      "source_url": ""
+    }
+  ]
+}

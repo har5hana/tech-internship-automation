@@ -1,0 +1,125 @@
+from __future__ import annotations
+import logging
+import hashlib
+import ipaddress
+import json
+import re
+import time
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from typing import Iterator
+from urllib.parse import urlencode, urljoin, urlsplit
+import requests
+from config import (MAX_RESULTS_PER_QUERY, REQUEST_TIMEOUT, SEARCH_BACKENDS,
+                    SEARCH_CACHE_TTL_SECONDS, SEARCH_DELAY_SECONDS,
+                    SEARCH_FAILURE_CACHE_TTL_SECONDS, USER_AGENT)
+from database import connect
+
+logger = logging.getLogger(__name__)
+
+class SearchEngine:
+    """DuckDuckGo text search adapter. Search failures are recorded and isolated."""
+    def __init__(self, delay: float = SEARCH_DELAY_SECONDS, timeout: int = REQUEST_TIMEOUT):
+        self.delay, self.timeout, self.last_request = delay, timeout, 0.0
+
+    @staticmethod
+    def _query_key(query: str) -> str:
+        normalized = " ".join(re.sub(r"\s+", " ", (query or "").casefold()).split())
+        return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+    def _cached(self, query: str, limit: int):
+        try:
+            with connect() as db:
+                row = db.execute("SELECT result_json,expires_at FROM search_cache WHERE query_key=?",
+                                 (self._query_key(query),)).fetchone()
+            if row and datetime.fromisoformat(row["expires_at"]) > datetime.now(timezone.utc):
+                cached = json.loads(row["result_json"])
+                if cached.get("limit", 0) >= limit:
+                    return cached.get("items", [])[:limit]
+        except (sqlite3.DatabaseError, OSError, ValueError, TypeError):
+            return None
+        return None
+
+    def _save_cache(self, query: str, limit: int, items: list[dict], ttl_seconds: int | None = None) -> None:
+        stamp = datetime.now(timezone.utc)
+        ttl = SEARCH_CACHE_TTL_SECONDS if ttl_seconds is None else ttl_seconds
+        try:
+            with connect() as db:
+                db.execute("""INSERT INTO search_cache(query_key,query_text,result_json,fetched_at,expires_at)
+                    VALUES(?,?,?,?,?) ON CONFLICT(query_key) DO UPDATE SET query_text=excluded.query_text,
+                    result_json=excluded.result_json,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at""",
+                    (self._query_key(query), query, json.dumps({"limit": limit, "items": items}), stamp.isoformat(),
+                     (stamp + timedelta(seconds=ttl)).isoformat()))
+        except (sqlite3.DatabaseError, OSError, TypeError):
+            logger.debug("Search cache is unavailable; continuing without it.")
+
+    def _perform_search(self, query: str, limit: int) -> list[dict]:
+        from ddgs import DDGS
+        with DDGS(timeout=self.timeout) as ddgs:
+            # Use a small, explicit set of free public search providers. DDGS'
+            # broad "auto" mode also includes unrelated backends and may wait
+            # through many timed-out batches before returning.
+            return list(ddgs.text(query, max_results=limit, backend=SEARCH_BACKENDS))
+
+    @staticmethod
+    def _public_http_url(url: str) -> str:
+        parts = urlsplit(url or "")
+        host = (parts.hostname or "").casefold().rstrip(".")
+        if parts.scheme not in {"http", "https"} or not host or parts.username or parts.password:
+            return ""
+        if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+            return ""
+        try:
+            if not ipaddress.ip_address(host).is_global:
+                return ""
+        except ValueError:
+            pass
+        return url
+
+    def resolve_result_url(self, href: str, query: str) -> str:
+        """Resolve Brave's current cloaked /go/v1 links without following redirects."""
+        href = (href or "").strip()
+        parts = urlsplit(href)
+        is_brave_cloak = ((parts.hostname or "").casefold() in {"search.brave.com", "www.search.brave.com"}
+                          and parts.path.startswith("/go/v1/"))
+        if parts.scheme and not is_brave_cloak:
+            return self._public_http_url(href)
+        if not is_brave_cloak and not href.startswith("/go/v1/"):
+            return ""
+        target = urljoin("https://search.brave.com/", href)
+        referer = "https://search.brave.com/search?" + urlencode({"q": query, "source": "web"})
+        headers = {"Referer": referer, "User-Agent": USER_AGENT}
+        for method in (requests.head, requests.get):
+            try:
+                response = method(target, headers=headers, timeout=self.timeout, allow_redirects=False)
+            except requests.RequestException as exc:
+                logger.info("Could not resolve a cloaked search result: %s", type(exc).__name__)
+                continue
+            location = response.headers.get("Location", "")
+            if location:
+                resolved = self._public_http_url(urljoin(target, location))
+                if resolved:
+                    return resolved
+        return ""
+
+    def search(self, query: str, limit: int = MAX_RESULTS_PER_QUERY) -> list[dict]:
+        cached = self._cached(query, limit)
+        if cached is not None:
+            return cached[:limit]
+        wait = self.delay - (time.monotonic() - self.last_request)
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            items = self._perform_search(query, limit)
+            self.last_request = time.monotonic()
+            self._save_cache(query, limit, items)
+            return items
+        except Exception as exc:
+            self.last_request = time.monotonic()
+            logger.warning("Search failed for query %r: %s", query, exc)
+            self._save_cache(query, limit, [], SEARCH_FAILURE_CACHE_TTL_SECONDS)
+            return []
+
+    def search_many(self, queries: list[str], per_query: int = MAX_RESULTS_PER_QUERY) -> Iterator[tuple[str, list[dict]]]:
+        for query in queries:
+            yield query, self.search(query, per_query)
