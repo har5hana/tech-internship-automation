@@ -23,13 +23,17 @@ def _signature(profile: dict) -> str:
 
 def _project_sentence(projects: list[dict]) -> str:
     if not projects:
-        return "My project portfolio is available through the links in my signature."
+        return "I would be glad to share relevant project examples if useful."
     items = []
     for project in projects[:2]:
         words = project.get("description", "").rstrip(".").split()
         description = " ".join(words[:18]) + ("..." if len(words) > 18 else "")
-        items.append(f"{project['name']} ({description})")
-    return "Relevant projects include " + " and ".join(items) + "."
+        link = project.get("repository_url", "")
+        detail = f" ({description})" if description else ""
+        if link:
+            detail += f" — {link}"
+        items.append(f"{project['name']}{detail}")
+    return "Relevant documented projects: " + "; ".join(items) + "."
 
 def generate_email(job: dict, contact: dict | None = None, company: dict | None = None,
                    profile: dict | None = None, projects: list[dict] | None = None,
@@ -58,9 +62,12 @@ def generate_email(job: dict, contact: dict | None = None, company: dict | None 
             company_context=context, project_sentence=_project_sentence(relevant),
             resume_sentence=resume_sentence, signature=_signature(profile))
     recipient = (contact or {}).get("email", "")
-    return {"recipient": recipient, "subject": make_subject(title, profile.get("full_name", "")),
+    subject_title = title if active_listing else "Technology Internship Inquiry"
+    return {"recipient": recipient,
+            "subject": make_subject(subject_title, profile.get("full_name", ""), company_name),
             "body": body, "resume_path": "", "project_names": [p.get("name") for p in relevant],
-            "source_links": [link for link in [job.get("url"), job.get("source_url"),
+            "source_links": [link for link in [job.get("url"), job.get("application_url"), job.get("source_url"),
                _verified_link(profile, "github"), _verified_link(profile, "portfolio"),
-               _verified_link(profile, "linkedin")] if link],
+               _verified_link(profile, "linkedin"),
+               *[p.get("repository_url", "") for p in relevant]] if link],
             "word_count": len(body.split()), "status": "AWAITING_APPROVAL"}

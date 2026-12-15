@@ -10,7 +10,7 @@ from typing import Any, Iterator
 
 from config import DB_PATH, ensure_directories
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 6
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS companies(
@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS jobs(
  source_name TEXT, location TEXT, work_mode TEXT, employment_type TEXT, description TEXT,
  required_skills TEXT NOT NULL DEFAULT '[]', preferred_skills TEXT NOT NULL DEFAULT '[]',
  experience TEXT, education TEXT, deadline TEXT, posted_date TEXT, salary TEXT,
- application_method TEXT, categories TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'DISCOVERED',
+ application_method TEXT, application_url TEXT, categories TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'DISCOVERED',
  verified_at TEXT, discovered_at TEXT NOT NULL, last_checked_at TEXT);
 CREATE INDEX IF NOT EXISTS jobs_status_idx ON jobs(status);
 CREATE INDEX IF NOT EXISTS jobs_company_idx ON jobs(company_id);
@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS projects(
 CREATE TABLE IF NOT EXISTS skills(name TEXT PRIMARY KEY, aliases TEXT NOT NULL DEFAULT '[]', categories TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS job_matches(
  id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE CASCADE,
- score REAL NOT NULL, matching_skills TEXT, missing_skills TEXT,
+ score REAL NOT NULL, experience_match REAL NOT NULL DEFAULT 50, matching_skills TEXT, missing_skills TEXT,
  missing_preferred_skills TEXT NOT NULL DEFAULT '[]', projects TEXT, best_resume TEXT,
  location_compatibility TEXT, eligibility_concerns TEXT, reason TEXT, matched_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS email_drafts(
@@ -116,6 +116,12 @@ def initialize(path: Path | str | None = None) -> None:
         draft_columns = {row["name"] for row in db.execute("PRAGMA table_info(email_drafts)")}
         if "approved_fingerprint" not in draft_columns:
             db.execute("ALTER TABLE email_drafts ADD COLUMN approved_fingerprint TEXT")
+        job_columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+        if "application_url" not in job_columns:
+            db.execute("ALTER TABLE jobs ADD COLUMN application_url TEXT")
+        match_columns = {row["name"] for row in db.execute("PRAGMA table_info(job_matches)")}
+        if "experience_match" not in match_columns:
+            db.execute("ALTER TABLE job_matches ADD COLUMN experience_match REAL NOT NULL DEFAULT 50")
         db.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
                    (1, now_iso()))
         db.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
@@ -123,13 +129,17 @@ def initialize(path: Path | str | None = None) -> None:
         db.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
                    (3, now_iso()))
         db.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                   (4, now_iso()))
+        db.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                   (5, now_iso()))
+        db.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
                    (SCHEMA_VERSION, now_iso()))
 
 def backup(path: Path | str | None = None) -> Path:
     source = Path(path or DB_PATH)
     if not source.exists():
         initialize(source)
-    target = source.with_name(f"{source.stem}.backup-{datetime.now().strftime('%Y%m%d-%H%M%S')}{source.suffix}")
+    target = source.with_name(f"{source.stem}.backup-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}{source.suffix}")
     with connect(source) as src, sqlite3.connect(target) as dst:
         src.backup(dst)
     return target
@@ -199,12 +209,12 @@ def insert_job(job: Any, db: sqlite3.Connection | None = None) -> tuple[int, boo
         cursor = connection.execute(
             """INSERT OR IGNORE INTO jobs(title,company_id,company,canonical_url,url,source_url,source_name,
             location,work_mode,employment_type,description,required_skills,preferred_skills,experience,
-            education,deadline,posted_date,salary,application_method,categories,status,verified_at,discovered_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            education,deadline,posted_date,salary,application_method,application_url,categories,status,verified_at,discovered_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (job.title, company_id, job.company, canonical, job.url, job.source_url, job.source_name,
              job.location, job.work_mode, job.employment_type, job.description,
              json.dumps(job.required_skills), json.dumps(job.preferred_skills), job.experience, job.education,
-             job.deadline, job.posted_date, job.salary, job.application_method,
+             job.deadline, job.posted_date, job.salary, job.application_method, job.application_url,
              json.dumps(job.categories), job.status, job.verified_at or None, job.discovered_at or now_iso()))
         if own:
             connection.commit()

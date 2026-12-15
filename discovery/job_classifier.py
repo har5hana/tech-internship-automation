@@ -9,7 +9,8 @@ def _contains_phrase(text: str, phrase: str) -> bool:
 
 def classify_title(title: str, description: str = "") -> list[str]:
     title_norm = re.sub(r"[^a-z0-9+#. ]", " ", title.lower())
-    combined = f"{title} {description[:2000]}".lower()
+    plain_description = html.unescape(re.sub(r"<[^>]*>", " ", (description or "")[:2000]))
+    combined = f"{title} {plain_description}".lower()
     if any(term in title_norm for term in EXCLUDED_ROLE_TERMS):
         return []
     categories = []

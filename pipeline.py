@@ -3,18 +3,20 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from config import (EXPORTS_DIR, GLOBAL_PAUSE_FILE, MAX_COMPANIES_PER_ENRICH_RUN, MAX_SEARCH_QUERIES,
                     SEARCH_BACKENDS,
                     ensure_directories, load_projects, load_skills)
-from database import connect, get_state, insert_job, now_iso, upsert_company
+from database import connect, get_state, insert_job, now_iso, set_state, upsert_company
 from discovery.ats_job_search import PublicATSSearch
 from discovery.career_page_scraper import CareerPageScraper
 from discovery.company_discovery import official_domain
 from discovery.deduplication import deduplicate
 from discovery.job_board_search import JobBoardSearch, build_queries
 from discovery.job_classifier import is_relevant
+from discovery.jobicy_search import JobicySearch
 from enrichment.company_classifier import classify_company
 from enrichment.domain_extractor import domain_from_url
 from enrichment.email_validator import normalize_email, validate_email
@@ -99,6 +101,19 @@ def discover_jobs(role: str | None = None, location: str | None = None,
                        "VALUES(?,?,?,?,?,?)",
                        (query, "DDGS", len(results), "OK" if results else "EMPTY",
                         SEARCH_BACKENDS, now_iso()))
+    jobicy_jobs = JobicySearch().fetch()
+    jobicy_added = 0
+    for job in jobicy_jobs:
+        if (is_relevant(job.title, job.description)
+                and (not role or role in job.categories)
+                and JobicySearch.supports_location(job, location)):
+            found.append(job)
+            jobicy_added += 1
+    with connect() as db:
+        db.execute("INSERT INTO search_history(query,source,result_count,status,detail,searched_at) "
+                   "VALUES(?,?,?,?,?,?)",
+                   ("APAC internships", "Jobicy public API", jobicy_added,
+                    "OK" if jobicy_added else "EMPTY", "https://jobicy.com/jobs-rss-feed", now_iso()))
     ats_jobs = PublicATSSearch().fetch(handles_urls)
     found.extend(job for job in ats_jobs if is_relevant(job.title, job.description))
     records = deduplicate([job.__dict__ for job in found])
@@ -111,14 +126,27 @@ def discover_jobs(role: str | None = None, location: str | None = None,
         duplicates += int(not created)
     return {"queries": len(queries), "leads_found": len(found), "added": added, "duplicates": duplicates}
 
-def verify_job(job_id: int) -> bool:
+def verify_job(job_id: int, ats_searcher: PublicATSSearch | None = None,
+               scraper: CareerPageScraper | None = None) -> bool:
     ensure_processing_allowed()
     with connect() as db:
         row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
     if not row:
         raise ValueError(f"Job {job_id} was not found.")
-    scraper = CareerPageScraper()
-    verified = scraper.inspect_job(row["url"], row["source_url"])
+    ats_searcher = ats_searcher or PublicATSSearch()
+    inspect_ats = getattr(ats_searcher, "inspect_url", None)
+    checked, verified = inspect_ats(row["url"]) if callable(inspect_ats) else (False, None)
+    if checked and not verified:
+        with connect() as db:
+            db.execute("UPDATE jobs SET status='CLOSED',last_checked_at=? WHERE id=?", (now_iso(), job_id))
+        return False
+    if not checked:
+        scraper = scraper or CareerPageScraper()
+        verified = scraper.inspect_job(row["url"], row["source_url"])
+        if getattr(scraper, "last_status", 0) in (404, 410):
+            with connect() as db:
+                db.execute("UPDATE jobs SET status='CLOSED',last_checked_at=? WHERE id=?", (now_iso(), job_id))
+            return False
     if not verified:
         with connect() as db:
             db.execute("UPDATE jobs SET status='DISCOVERED',last_checked_at=? WHERE id=?", (now_iso(), job_id))
@@ -151,11 +179,12 @@ def verify_job(job_id: int) -> bool:
     with connect() as db:
         db.execute("""UPDATE jobs SET title=?,company=?,location=?,work_mode=?,employment_type=?,description=?,
             required_skills=?,preferred_skills=?,experience=?,education=?,deadline=?,posted_date=?,salary=?,
-            categories=?,status='VERIFIED',verified_at=?,last_checked_at=? WHERE id=?""",
+            application_url=?,categories=?,status='VERIFIED',verified_at=?,last_checked_at=? WHERE id=?""",
             (verified.title, verified.company or row["company"], verified.location, verified.work_mode,
              verified.employment_type, verified.description, json.dumps(verified.required_skills),
              json.dumps(verified.preferred_skills), verified.experience, verified.education, verified.deadline,
-             verified.posted_date, verified.salary, json.dumps(verified.categories), now_iso(), now_iso(), job_id))
+             verified.posted_date, verified.salary, verified.application_url,
+             json.dumps(verified.categories), now_iso(), now_iso(), job_id))
     return True
 
 def enrich_companies(limit: int = MAX_COMPANIES_PER_ENRICH_RUN) -> dict:
@@ -218,8 +247,8 @@ def add_contact(company: str, email: str, name: str = "", title: str = "",
             cur = db.execute("""INSERT INTO contacts(company_id,company,name,email,normalized_email,title,phone,
                 source_url,verification_status,discovered_at) VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (company_id, company, name, email.strip(), normalize_email(email), title, phone, source_url, status, now_iso()))
-        except Exception as exc:
-            if "UNIQUE" in str(exc):
+        except sqlite3.IntegrityError as exc:
+            if "UNIQUE" in str(exc).upper():
                 raise ValueError("This email address is already in the contacts list.") from exc
             raise
         return int(cur.lastrowid)
@@ -234,17 +263,34 @@ def find_contacts() -> dict:
         companies = db.execute("SELECT * FROM companies WHERE status!='SKIPPED' ORDER BY updated_at LIMIT ?",
                                (MAX_COMPANIES_PER_ENRICH_RUN,)).fetchall()
     added = 0
+    company_results = []
     for company in companies:
         if not company["domain"]:
+            company_results.append({"company": company["name"],
+                                    "reason": "No employer domain is available to search publicly."})
             continue
-        for contact in find_recruiter_contacts(company["name"], company["domain"], engine):
+        candidates = find_recruiter_contacts(company["name"], company["domain"], engine)
+        added_for_company = 0
+        for contact in candidates:
             try:
                 add_contact(company["name"], contact["email"], contact.get("name", ""),
                             contact.get("title", ""), contact["source_url"])
                 added += 1
+                added_for_company += 1
             except ValueError:
-                continue
-    return {"contacts_added": added, "companies_checked": len(companies)}
+                logger.info("Skipped a duplicate or invalid public contact for company id %s", company["id"])
+        if added_for_company:
+            reason = f"Added {added_for_company} publicly listed contact(s); review each cited source manually."
+        elif candidates:
+            reason = "Public evidence was found, but all matching contact records already exist or failed validation."
+        else:
+            reason = "No explicitly published, syntax-valid employer-domain email was found in the searched public results."
+        company_results.append({"company": company["name"], "reason": reason})
+    result = {"contacts_added": added, "companies_checked": len(companies),
+              "companies_without_domain": sum(not c["domain"] for c in companies),
+              "company_results": company_results}
+    set_state("last_contact_discovery", json.dumps(result))
+    return result
 
 def run_matching() -> dict:
     ensure_processing_allowed()
@@ -269,15 +315,17 @@ def run_matching() -> dict:
         result = match_job(job, resumes=resumes, projects=decoded_projects)
         stamp = now_iso()
         with connect() as db:
-            db.execute("""INSERT INTO job_matches(job_id,score,matching_skills,missing_skills,missing_preferred_skills,
+            db.execute("""INSERT INTO job_matches(job_id,score,experience_match,matching_skills,missing_skills,missing_preferred_skills,
                 projects,best_resume,location_compatibility,eligibility_concerns,reason,matched_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(job_id) DO UPDATE SET score=excluded.score,matching_skills=excluded.matching_skills,
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(job_id) DO UPDATE SET score=excluded.score,experience_match=excluded.experience_match,
+            matching_skills=excluded.matching_skills,
             missing_skills=excluded.missing_skills,missing_preferred_skills=excluded.missing_preferred_skills,
             projects=excluded.projects,best_resume=excluded.best_resume,
                 location_compatibility=excluded.location_compatibility,eligibility_concerns=excluded.eligibility_concerns,
                 reason=excluded.reason,matched_at=excluded.matched_at""",
-                 (row["id"], result.score, json.dumps(result.matching_skills), json.dumps(result.missing_skills),
+                 (row["id"], result.score, result.experience_match,
+                  json.dumps(result.matching_skills), json.dumps(result.missing_skills),
                   json.dumps(result.missing_preferred_skills),
                  json.dumps(result.projects), result.best_resume, result.location_compatibility,
                  json.dumps(result.eligibility_concerns), result.reason, stamp))
@@ -293,8 +341,10 @@ def generate_drafts(limit: int = 100) -> dict:
         candidates = db.execute("""SELECT id FROM jobs WHERE status IN ('DISCOVERED','VERIFIED','MATCHED','CONTACT_FOUND')
             ORDER BY id DESC LIMIT ?""", (limit,)).fetchall()
     verified_ids = []
+    ats_searcher = PublicATSSearch()
+    scraper = CareerPageScraper()
     for candidate in candidates:
-        if verify_job(candidate["id"]):
+        if verify_job(candidate["id"], ats_searcher=ats_searcher, scraper=scraper):
             verified_ids.append(candidate["id"])
     if verified_ids:
         run_matching()
@@ -321,12 +371,6 @@ def generate_drafts(limit: int = 100) -> dict:
                 (row["company_id"],)).fetchone()
         if not contacts:
             continue
-        with connect() as db:
-            duplicate = db.execute("SELECT 1 FROM email_drafts WHERE company_id=? "
-                                   "AND status NOT IN ('REJECTED','FAILED')", (company_id,)).fetchone()
-            if duplicate:
-                handled_companies.add(company_id)
-                continue
         job = dict(row)
         for key in ("categories", "required_skills", "preferred_skills"):
             job[key] = json.loads(job[key] or "[]")
@@ -336,12 +380,16 @@ def generate_drafts(limit: int = 100) -> dict:
         draft = generate_email(job, dict(contacts), active_listing=True)
         draft["resume_path"] = selected_resume
         with connect() as db:
-            db.execute("""INSERT INTO email_drafts(job_id,company_id,contact_id,recipient,subject,body,resume_path,
-                source_links,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-                (row["id"], row["company_id"], contacts["id"], draft["recipient"], draft["subject"], draft["body"],
-                 draft["resume_path"], json.dumps(draft["source_links"]), "AWAITING_APPROVAL", now_iso(), now_iso()))
-            db.execute("UPDATE jobs SET status='DRAFTED' WHERE id=?", (row["id"],))
-        created += 1
+            db.execute("BEGIN IMMEDIATE")
+            duplicate = db.execute("SELECT 1 FROM email_drafts WHERE company_id=? "
+                                   "AND status NOT IN ('REJECTED','FAILED') LIMIT 1", (company_id,)).fetchone()
+            if not duplicate:
+                db.execute("""INSERT INTO email_drafts(job_id,company_id,contact_id,recipient,subject,body,resume_path,
+                    source_links,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    (row["id"], row["company_id"], contacts["id"], draft["recipient"], draft["subject"], draft["body"],
+                     draft["resume_path"], json.dumps(draft["source_links"]), "AWAITING_APPROVAL", now_iso(), now_iso()))
+                db.execute("UPDATE jobs SET status='DRAFTED' WHERE id=?", (row["id"],))
+                created += 1
         handled_companies.add(company_id)
     return {"drafts_created": created, "listings_rechecked": len(candidates),
             "listings_still_active": len(verified_ids),
@@ -380,11 +428,15 @@ def generate_proactive_drafts(limit: int = 20) -> dict:
         draft = generate_email(job, dict(contact), dict(company), active_listing=False)
         draft["resume_path"] = resume_path
         with connect() as db:
-            db.execute("""INSERT INTO email_drafts(company_id,contact_id,recipient,subject,body,resume_path,
-                source_links,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                (company["id"], contact["id"], draft["recipient"], draft["subject"], draft["body"],
-                 draft["resume_path"], json.dumps(draft["source_links"]), "AWAITING_APPROVAL", now_iso(), now_iso()))
-        created += 1
+            db.execute("BEGIN IMMEDIATE")
+            duplicate = db.execute("SELECT 1 FROM email_drafts WHERE company_id=? "
+                                   "AND status NOT IN ('REJECTED','FAILED') LIMIT 1", (company["id"],)).fetchone()
+            if not duplicate:
+                db.execute("""INSERT INTO email_drafts(company_id,contact_id,recipient,subject,body,resume_path,
+                    source_links,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    (company["id"], contact["id"], draft["recipient"], draft["subject"], draft["body"],
+                     draft["resume_path"], json.dumps(draft["source_links"]), "AWAITING_APPROVAL", now_iso(), now_iso()))
+                created += 1
     return {"proactive_drafts_created": created}
 
 def export_jobs(fmt: str = "csv") -> Path:
@@ -408,12 +460,25 @@ def export_jobs(fmt: str = "csv") -> Path:
 def run_pipeline(role: str | None = None, location: str | None = None,
                  all_roles: bool = True, max_queries: int = MAX_SEARCH_QUERIES) -> dict:
     ensure_directories()
-    result = {"discovery": discover_jobs(role, location, all_roles, max_queries),
-              "company_discovery": discover_companies(),
-              "enrichment": enrich_companies(), "matching": run_matching(),
-              "contacts": find_contacts(), "drafts": generate_drafts(),
-              "proactive_drafts": generate_proactive_drafts()}
-    morning_report()
+    started = now_iso()
+    set_state("pipeline_status", "RUNNING")
+    set_state("pipeline_started_at", started)
+    set_state("pipeline_last_error", "")
+    try:
+        result = {"discovery": discover_jobs(role, location, all_roles, max_queries),
+                  "company_discovery": discover_companies(),
+                  "enrichment": enrich_companies(), "matching": run_matching(),
+                  "contacts": find_contacts(), "drafts": generate_drafts(),
+                  "proactive_drafts": generate_proactive_drafts()}
+        morning_report()
+    except Exception as exc:
+        set_state("pipeline_status", "FAILED")
+        set_state("pipeline_finished_at", now_iso())
+        set_state("pipeline_last_error", f"{type(exc).__name__}: {str(exc)[:400]}")
+        logger.exception("Pipeline run failed")
+        raise
+    set_state("pipeline_status", "SUCCEEDED")
+    set_state("pipeline_finished_at", now_iso())
     return result
 
 def discover_companies(limit: int = 12) -> dict:

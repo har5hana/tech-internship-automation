@@ -17,9 +17,15 @@ def infer_company(url: str, title: str = "", snippet: str = "") -> dict[str, str
     domain = public_suffix_domain(host)
     name = ""
     if title:
-        parts = re.split(r"\s+(?:\||-|at)\s+", title, flags=re.I)
-        name = parts[-1].strip()
-    if not name or len(name) > 100:
-        name = domain.split(".")[0].replace("-", " ").title() if domain else ""
-    return {"name": re.sub(r"\bcareers?\b", "", name, flags=re.I).strip(), "domain": domain,
+        clean = re.sub(r"\s*[|–—-]\s*(?:Indeed|Glassdoor|LinkedIn|Naukri|Greenhouse|Lever|Workday)\s*$",
+                       "", title, flags=re.I).strip()
+        if re.search(r"\bat\s+", clean, re.I):
+            name = re.split(r"\bat\s+", clean, flags=re.I)[-1].strip()
+        else:
+            parts = re.split(r"\s+[|–—-]\s+", clean)
+            if len(parts) > 1:
+                name = parts[-1].strip()
+    if len(name) > 100 or re.search(r"\b(?:jobs?|careers?|internships?|job search)\b", name, re.I):
+        name = ""
+    return {"name": name, "domain": domain,
             "website": f"https://{domain}" if domain else "", "evidence": snippet[:300]}

@@ -1,5 +1,5 @@
 from __future__ import annotations
-import json
+import re
 from config import load_profile, load_projects
 from models import MatchResult
 from .ranking import weighted_score
@@ -8,6 +8,11 @@ from .skill_matcher import extract_skills, match_skills, normalize
 
 def _value(job, key, default=""):
     return job.get(key, default) if isinstance(job, dict) else getattr(job, key, default)
+
+def _explicit_years(text: str) -> float | None:
+    """Read only explicit numeric year statements; never estimate from dates."""
+    values = re.findall(r"(?<!\w)(\d+(?:\.\d+)?)\s*\+?\s+years?\b", text or "", re.I)
+    return max((float(value) for value in values), default=None)
 
 def match_job(job, resumes: list[dict] | None = None, profile: dict | None = None,
               projects: list[dict] | None = None) -> MatchResult:
@@ -28,7 +33,8 @@ def match_job(job, resumes: list[dict] | None = None, profile: dict | None = Non
         required_skills = mentioned_skills
         preferred_skills = []
         job_skills = mentioned_skills
-    profile_skills = profile.get("skills", [])
+    resume_skills = [skill for resume_item in (resumes or []) for skill in resume_item.get("skills", [])]
+    profile_skills = list(dict.fromkeys([*profile.get("skills", []), *resume_skills]))
     matching, missing, _ = match_skills(description, profile_skills, required=required_skills)
     profile_norm = {normalize(skill) for skill in profile_skills}
     missing_preferred = [skill for skill in preferred_skills if normalize(skill) not in profile_norm]
@@ -63,22 +69,40 @@ def match_job(job, resumes: list[dict] | None = None, profile: dict | None = Non
     location_pct = 80 if any(loc.lower() in location.lower() for loc in preferred_locations) else (
         70 if "india" in location.lower() else 45 if not location else 20)
     eligibility = []
-    exp = (_value(job, "experience", "") + " " + description).lower()
-    if any(term in exp for term in ("3+ years", "5+ years", "minimum 3 years", "minimum 5 years")):
-        eligibility.append("Role may require more experience than an internship applicant has documented.")
+    required_years = _explicit_years(_value(job, "experience", "") + " " + description)
+    resume_text = " ".join(str(item.get("text", "")) for item in (resumes or []))
+    candidate_years = _explicit_years(resume_text)
+    if required_years is None:
+        experience_pct = 75.0  # No numeric experience threshold was published.
+        experience_reason = "The listing did not state a numeric years-of-experience requirement."
+    elif candidate_years is None:
+        experience_pct = 25.0
+        experience_reason = (f"The listing asks for {required_years:g}+ year(s); the available resume text "
+                             "does not state a numeric experience duration.")
+        eligibility.append("The listing has a numeric experience requirement that the available resume text does not confirm.")
+    elif candidate_years >= required_years:
+        experience_pct = 100.0
+        experience_reason = (f"Resume text explicitly states {candidate_years:g} year(s); the listing asks for "
+                             f"{required_years:g}+ year(s).")
+    else:
+        experience_pct = 35.0
+        experience_reason = (f"Resume text explicitly states {candidate_years:g} year(s); the listing asks for "
+                             f"{required_years:g}+ year(s).")
+        eligibility.append("The resume's explicit experience duration is below the listing's stated requirement.")
     if not any(term in job_text for term in ("intern", "internship", "trainee", "fresher")):
         eligibility.append("Listing does not clearly state internship or entry-level status.")
     eligibility_pct = 100 if not eligibility else 45
     score = weighted_score({"skills": skill_pct, "projects": project_pct, "resume": resume_pct,
+                            "experience": experience_pct,
                             "role": role_pct, "location": location_pct, "eligibility": eligibility_pct})
     project_names = [p["name"] for p in relevant_projects[:3]]
-    reason = (f"{len(matching)} matching skill(s), {len(project_names)} relevant verified project(s), "
-              f"role categories: {', '.join(categories) or 'unclear'}.")
+    reason = (f"{len(matching)} matching documented skill(s), {len(project_names)} relevant verified project(s), "
+              f"role categories: {', '.join(categories) or 'unclear'}. {experience_reason}")
     if resume and resume.get("review_required"):
         reason += " Resume review required: this PDF had no extractable skills."
     if not job_skills:
         reason += " Listing did not expose structured skill requirements."
-    return MatchResult(score=score, matching_skills=matching + matched_preferred,
+    return MatchResult(score=score, experience_match=experience_pct, matching_skills=matching + matched_preferred,
                        missing_skills=missing, missing_preferred_skills=missing_preferred,
                        projects=project_names, best_resume=resume.get("path", "") if resume else "",
                        location_compatibility="preferred" if location_pct >= 70 else "review",
