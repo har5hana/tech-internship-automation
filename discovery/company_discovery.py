@@ -1,6 +1,7 @@
 from __future__ import annotations
 from urllib.parse import urlparse
 from .job_board_search import build_queries
+from .job_extractor import _company_from_title
 from .search_engine import SearchEngine
 
 IGNORED_DOMAINS = {
@@ -9,6 +10,8 @@ IGNORED_DOMAINS = {
     "youtube.com", "greenhouse.io", "lever.co", "workday.com", "myworkdayjobs.com",
     "smartrecruiters.com", "ashbyhq.com", "workable.com", "jobvite.com", "icims.com",
     "taleo.net", "ziprecruiter.com", "monster.com", "amazonaws.com",
+    "internshala.com", "myinternships.in", "freshersworld.com", "jobicy.com",
+    "remoteok.com", "arbeitnow.com", "careerjet.com", "timesjobs.com", "foundit.in",
 }
 
 def official_domain(url: str) -> str:
@@ -30,8 +33,8 @@ class CompanyDiscovery:
                 domain = official_domain(url)
                 if not domain:
                     continue
-                name = (item.get("title") or domain).split(" - ")[0].split(" | ")[0].strip()
-                if name.lower() not in ("careers", "jobs", "internships", "job search"):
+                name = _company_from_title(str(item.get("title") or ""))
+                if name != "Unknown company":
                     seen.setdefault(domain, {"name": name, "domain": domain, "website": f"https://{domain}",
                                              "source_url": url, "query": query})
             if len(seen) >= limit:

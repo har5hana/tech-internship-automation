@@ -1,6 +1,10 @@
 .env
+.env.*
+!.env.example
 .venv/
 venv/
+.pytest_cache/
+.ruff_cache/
 __pycache__/
 *.py[cod]
 *.sqlite3
@@ -12,11 +16,13 @@ exports/*
 !exports/.gitkeep
 resumes/*.pdf
 !resumes/.gitkeep
-data/profile.local.json
-data/profile.json
+data/profile*.json
+!data/profile.example.json
 data/companies.csv
 data/contacts.csv
 data/blacklist.csv
 *.log
 .streamlit/
+*.pem
+*.key
 PAUSED

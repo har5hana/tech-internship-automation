@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -27,23 +26,28 @@ SEARCH_DELAY_SECONDS = 3.0
 ATS_DELAY_SECONDS = 1.5
 SEARCH_CACHE_TTL_SECONDS = 21600
 SEARCH_FAILURE_CACHE_TTL_SECONDS = 300
-SEARCH_BACKENDS = "duckduckgo,startpage,brave,mojeek"
+# Try the currently reliable Bing adapter first, then isolated fallbacks. The
+# caller runs each engine independently so one blocked parser cannot erase the
+# results returned by another provider.
+SEARCH_BACKENDS = "bing,duckduckgo,startpage,brave,mojeek"
 MAX_SEARCH_QUERIES = 45
 MAX_RESULTS_PER_QUERY = 12
 MAX_COMPANIES_PER_ENRICH_RUN = 30
 USER_AGENT = "TechInternshipAutomation/1.0 (personal career-page review)"
 
 MATCH_WEIGHTS = {
-    "skills": 0.30,
-    "projects": 0.25,
-    "resume": 0.20,
-    "role": 0.15,
+    "skills": 0.27,
+    "projects": 0.23,
+    "resume": 0.18,
+    "experience": 0.08,
+    "role": 0.14,
     "location": 0.05,
     "eligibility": 0.05,
 }
 
 DEFAULT_DAILY_EMAIL_CAP = 3
 MIN_EMAIL_DELAY_SECONDS = 120
+APPROVAL_MAX_AGE_DAYS = 7
 BUSINESS_HOURS_START = 9
 BUSINESS_HOURS_END = 17
 REQUIRE_APPROVAL = True

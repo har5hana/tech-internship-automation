@@ -1,6 +1,8 @@
 from __future__ import annotations
 import json
 import logging
+import hashlib
+import re
 from pathlib import Path
 from datetime import datetime, timezone
 from config import RESUMES_DIR, EXPORTS_DIR, ensure_directories, load_skills
@@ -19,6 +21,27 @@ RESUME_CATEGORIES = {
     "resume_cybersecurity.pdf": "cybersecurity",
     "resume_universal_tech.pdf": "software",
 }
+
+def save_uploaded_resume(filename: str, content: bytes, category: str,
+                         resumes_dir: Path = RESUMES_DIR, max_bytes: int = 10 * 1024 * 1024) -> Path:
+    """Save a user-selected PDF under a unique local name without overwriting files."""
+    from config import load_taxonomy
+    available = load_taxonomy().get("categories", {})
+    if category not in available:
+        raise ValueError("Choose a supported role category before uploading a resume.")
+    if not content or len(content) > max_bytes or not content.startswith(b"%PDF-"):
+        raise ValueError("Upload a valid PDF smaller than 10 MB.")
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(filename or "resume.pdf").stem).strip("_")[:50] or "resume"
+    digest = hashlib.sha256(content).hexdigest()[:12]
+    resumes_dir.mkdir(parents=True, exist_ok=True)
+    target = resumes_dir / f"upload__{category}__{digest}_{stem}.pdf"
+    if not target.exists():
+        try:
+            with target.open("xb") as handle:
+                handle.write(content)
+        except FileExistsError:
+            pass
+    return target
 
 def extract_pdf_text(path: Path) -> str:
     if not path.is_file():
@@ -40,7 +63,12 @@ class ResumeParser:
     def scan(self) -> dict:
         ensure_directories()
         available, missing = [], []
-        for filename, category in RESUME_CATEGORIES.items():
+        configured_files = dict(RESUME_CATEGORIES)
+        for path in self.resumes_dir.glob("upload__*.pdf") if self.resumes_dir.exists() else []:
+            match = re.match(r"upload__([a-z0-9_]+)__", path.name)
+            if match:
+                configured_files[path.name] = match.group(1)
+        for filename, category in configured_files.items():
             path = self.resumes_dir / filename
             if not path.exists():
                 missing.append({"filename": filename, "category": category})

@@ -1,7 +1,7 @@
 from __future__ import annotations
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from config import (BUSINESS_HOURS_END, BUSINESS_HOURS_START, DEFAULT_DAILY_EMAIL_CAP,
+from config import (APPROVAL_MAX_AGE_DAYS, BUSINESS_HOURS_END, BUSINESS_HOURS_START, DEFAULT_DAILY_EMAIL_CAP,
                     GLOBAL_PAUSE_FILE, MIN_EMAIL_DELAY_SECONDS, TIMEZONE)
 from database import connect, now_iso
 from enrichment.email_validator import validate_email
@@ -27,15 +27,23 @@ def _validate_draft(db, draft_id: int, local_now: datetime) -> dict:
     draft = db.execute("""SELECT d.*,c.name AS contact_name,c.verification_status,
         c.source_url AS contact_source,c.status AS contact_status,c.normalized_email AS contact_email,
         c.company_id AS contact_company_id,COALESCE(j.company_id,d.company_id) AS company_id,
-        j.company AS company_name FROM email_drafts d
+        j.company AS company_name,j.status AS job_status FROM email_drafts d
         LEFT JOIN contacts c ON c.id=d.contact_id LEFT JOIN jobs j ON j.id=d.job_id
         WHERE d.id=?""", (draft_id,)).fetchone()
     if not draft:
         raise SafetyError(f"Draft {draft_id} was not found.")
     if draft["status"] != "APPROVED":
         raise SafetyError("The draft must be individually approved before sending.")
+    if draft["approved_at"]:
+        approved_at = datetime.fromisoformat(draft["approved_at"])
+        if approved_at.tzinfo is None:
+            approved_at = approved_at.replace(tzinfo=ZoneInfo("UTC"))
+        if local_now.astimezone(ZoneInfo("UTC")) - approved_at.astimezone(ZoneInfo("UTC")) > timedelta(days=APPROVAL_MAX_AGE_DAYS):
+            raise SafetyError(f"This approval expired after {APPROVAL_MAX_AGE_DAYS} days; review and approve the draft again.")
     if not draft["approved_fingerprint"] or content_fingerprint(dict(draft)) != draft["approved_fingerprint"]:
         raise SafetyError("The approved recipient, content, or resume changed; approve the final draft again.")
+    if draft["job_id"] and draft["job_status"] in {"CLOSED", "SKIPPED", "FAILED"}:
+        raise SafetyError("This job is no longer an active opportunity; do not send its approved draft.")
     recipient = draft["recipient"]
     if not validate_email(recipient):
         raise SafetyError("Recipient address is missing or has invalid syntax.")

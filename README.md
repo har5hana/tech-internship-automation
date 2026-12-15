@@ -4,7 +4,8 @@ A local-first Python workspace for finding public technology internship leads, c
 
 ## What it does
 
-- Searches multiple role categories with bounded DDGS queries across DuckDuckGo, Startpage, Brave and Mojeek, then reads public Greenhouse and Lever board endpoints discovered from search results.
+- Searches multiple role categories with bounded DDGS queries, trying Bing first and isolating provider failures; also reads public Greenhouse and Lever board endpoints discovered from results.
+- Supplements web search with Jobicy's no-key APAC internship feed. Jobicy listings retain their source URL and attribution; the public feed covers remote jobs published within its recent-feed window.
 - Keeps search-result leads in DISCOVERED state. A direct, robots-permitted job page must be rechecked before the listing becomes eligible for a draft.
 - Extracts JobPosting JSON-LD when present, location, description, dates, skills, and salary where published.
 - Classifies listings with the editable data/role_taxonomy.json; irrelevant job families are filtered.
@@ -17,11 +18,11 @@ A local-first Python workspace for finding public technology internship leads, c
 
 ## Important limits
 
-Public search indexes and site availability change. A search lead is not proof of an open job. This project does not promise complete coverage, recruiter responses, or email deliverability. The initial search adapter uses DDGS/DuckDuckGo plus directly accessible Greenhouse and Lever endpoints; it does not scrape LinkedIn, bypass logins/CAPTCHAs, or automate restricted job boards. Workday, Wellfound, university, government, and other pages can still appear in search results, but there is no dedicated connector for every site.
+Public search indexes and site availability change. A search lead is not proof of an open job. This project does not promise complete coverage, recruiter responses, or email deliverability. Search uses DDGS providers plus a no-key Jobicy APAC internship feed and directly accessible Greenhouse and Lever endpoints; it does not scrape LinkedIn, bypass logins/CAPTCHAs, or automate restricted job boards. Workday, Wellfound, university, government, and other pages can still appear in search results, but there is no dedicated connector for every site.
 
 The app cannot reliably establish a company's legal identity, a contact's current job, an email inbox's deliverability, or an opening's status if the employer page blocks access or omits job data. It fails closed where a direct job page or robots rules cannot be checked. You should review the source before applying. Public emails start as PUBLICLY_LISTED_UNVERIFIED; manually inspect their cited source and mark them verified before a send can pass. Search providers can rate-limit or block requests; search queries are sent to the configured public providers in `config.py`.
 
-The project profile and contact lists are local user data and are excluded from Git. Copy `data/profile.example.json` to `data/profile.json` and edit it before generating personalized drafts. Keep resume PDFs and Gmail credentials local as well.
+The project profile and contact lists are local user data and are excluded from Git. Copy `data/profile.example.json` to `data/profile.json` and edit it before generating personalized drafts. Keep resume PDFs and Gmail credentials local as well. Uploaded PDFs are saved under a unique local filename and are not overwritten; image-only or protected files may still need manual review.
 
 ## Project files
 
@@ -54,6 +55,8 @@ Use Python 3.11 or newer. From this folder in PowerShell:
 
 This project uses free/open-source Python packages. No paid API key or cloud database is required. DDGS searches use public DuckDuckGo results, which can be rate-limited or unavailable.
 
+The Python dependency list is in `requirements.txt`. GitHub Actions uses the same file and Python 3.11. It runs `compileall` and the offline test suite on every push and pull request to `main`.
+
 ## First run and profile setup
 
     python main.py init
@@ -61,6 +64,21 @@ This project uses free/open-source Python packages. No paid API key or cloud dat
 Initialization creates local folders and the SQLite schema, seeds project facts in data/projects.json, scans the resume folder, and writes exports/missing_resumes.json. It does not create fake PDFs or overwrite existing resumes, profile JSON, taxonomy, or other user data. For a fresh checkout, copy `data/profile.example.json` to `data/profile.json` and edit the local file.
 
 Edit data/profile.json locally. Keep each link's `verified` flag true only after checking it. Confirm education and availability fields before relying on them.
+
+## Environment variables and free providers
+
+Copy `.env.example` to `.env` only when local SMTP sending is intentionally configured. The application does not require API keys for job search.
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `TIA_DATABASE` | SQLite database path; useful for a separate test or workspace database | `data/internships.sqlite3` |
+| `TIA_LOG_LEVEL` | Python log level | `INFO` |
+| `GMAIL_ADDRESS` | Gmail sender used only after manual draft approval | unset |
+| `GMAIL_APP_PASSWORD` | Gmail app password; never use an account password | unset |
+| `OLLAMA_URL` | Optional local Ollama endpoint | `http://localhost:11434` |
+| `OLLAMA_MODEL` | Optional local model name for the separate summarizer helper | `llama3.2` |
+
+Search uses the free DDGS search adapter with provider fallback. The backend order and request limits are configured in `config.py` (`SEARCH_BACKENDS`, timeouts, and delays). Jobicy's public API and public Greenhouse/Lever board feeds are queried without keys. Public services can return empty results, block requests, or apply rate limits; provider diagnostics in the dashboard report the most recent observed response and do not make background health-check requests.
 
 The project knowledge file starts with public repositories verified from the GitHub profile and README pages:
 
@@ -74,7 +92,7 @@ The initial TODO Application, Resume ATS, and Student Management System notes re
 
 ## Resume files
 
-Place real PDFs in resumes/ using these supported names:
+Place real PDFs in `resumes/` using these supported names, or upload a PDF from the Resumes tab in the dashboard and select its role category:
 
 - resume_data_analytics.pdf
 - resume_ai_ml.pdf
@@ -121,7 +139,7 @@ The local data/contacts.csv file is ignored as user data. Automated test fixture
     python main.py approve --id 1
     python main.py send --id 1
 
-Active-listing draft generation rechecks job pages. It requires a relevant verified opening and a contact with an explicitly public address. The optional proactive mode requires a verified technology company page, an official careers page, public company context, and no verified open listing. A send also requires manual contact verification, individual approval of the final unchanged content and resume, no duplicate recipient/company send, no opt-out, available daily capacity, a weekday business-hour window in Asia/Kolkata, and the minimum delay since the previous send.
+Active-listing draft generation rechecks job pages. It requires a relevant verified opening and a contact with an explicitly public address. The optional proactive mode requires a verified technology company page, an official careers page, public company context, and no verified open listing. A send also requires manual contact verification, an individual approval no older than seven days, unchanged draft content and resume, an active job status, no duplicate recipient/company send, no opt-out, available daily capacity, a weekday business-hour window in Asia/Kolkata, and the minimum delay since the previous send.
 
 Sending is off unless you configure local Gmail credentials. Copy .env.example to .env, then set GMAIL_ADDRESS and GMAIL_APP_PASSWORD. To create a Gmail App Password:
 
@@ -157,7 +175,11 @@ Start the local dashboard:
 
     python main.py dashboard
 
-It shows saved jobs, matches, contacts, drafts, and status counts. You can edit a draft, approve or reject it, manually verify a contact source, and attempt a guarded send. The dashboard binds locally using Streamlit defaults; do not expose it to the public internet.
+The dashboard provides search controls, role/location/company/work-mode/relevance filters, job and application links, resume upload and coverage, match explanations, source-linked contacts, editable drafts, individual approval, guarded sending, provider diagnostics, and search history. Empty results and unavailable sources are shown with guidance. It binds locally using Streamlit defaults; do not expose it to the public internet.
+
+## Free local deployment
+
+The application can run at no service cost on a local computer with Python and SQLite. This is the supported deployment model for personal resumes, contact records, and email drafts. No public deployment has been made. The dashboard does not include user authentication, and free hosted file systems may discard local SQLite data, so do not publish this app or upload personal data to a public instance. A hosted deployment needs authentication, persistent private storage, and a deployment-specific security review first. Keep Gmail credentials out of any shared or public runtime.
 
 ## CLI reference
 
@@ -197,7 +219,9 @@ Run tests without internet access or real email:
 
     pytest -q
 
-If DDGS is rate-limited, retry later or use python main.py demo to check local matching. A missing browser dashboard dependency is resolved with pip install -r requirements.txt. If a PDF has no extracted text, export a text-selectable PDF from your editor. If SMTP fails, check Gmail App Password eligibility, account security settings, network access to smtp.gmail.com:587, and the local .env values; the app does not retry permanent errors.
+python -m compileall -q .
+
+If DDGS is rate-limited, wait for the provider cooldown or use the dashboard's last-observed provider diagnostics. Search results are cached locally, so repeat searches may use the previous result until the cache expires. A missing browser dashboard dependency is resolved with `python -m pip install -r requirements.txt`. If a PDF has no extracted text, export a text-selectable PDF from your editor. If SMTP fails, check Gmail App Password eligibility, account security settings, network access to smtp.gmail.com:587, and the local `.env` values; the app does not retry permanent errors. The GitHub Actions workflow does not contact job providers or send mail.
 
 ## Privacy and safety
 

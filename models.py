@@ -22,6 +22,7 @@ class Job:
     posted_date: str = ""
     salary: str = ""
     application_method: str = ""
+    application_url: str = ""
     categories: list[str] = field(default_factory=list)
     status: str = "DISCOVERED"
     verified_at: str = ""
@@ -42,6 +43,7 @@ class Contact:
 @dataclass
 class MatchResult:
     score: float
+    experience_match: float
     matching_skills: list[str]
     missing_skills: list[str]
     missing_preferred_skills: list[str]

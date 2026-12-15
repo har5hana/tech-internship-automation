@@ -1,6 +1,7 @@
 from __future__ import annotations
 import json
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 import pytest
 
@@ -34,6 +35,18 @@ def test_company_inference():
     got = infer_company("https://careers.example.com/job/1", "Data Analyst Intern - Acme Labs", "data tools")
     assert got["domain"] == "example.com"
     assert got["name"] == "Acme Labs"
+    assert infer_company("https://careers.example.com/job/1", "Senior Data Scientist")["name"] == ""
+
+def test_company_discovery_does_not_turn_job_titles_into_company_names():
+    from discovery.company_discovery import CompanyDiscovery
+    class Search:
+        def search_many(self, _queries, per_query=10):
+            yield "fixture", [
+                {"title": "Software Engineer Internship", "href": "https://example.com/careers"},
+                {"title": "Software Jobs - Example Labs", "href": "https://example.com/about/careers"},
+            ]
+    companies = CompanyDiscovery(Search()).discover(limit=2)
+    assert [company["name"] for company in companies] == ["Example Labs"]
 
 def test_company_classifier_keeps_unknown_distinct_from_non_technology():
     from enrichment.company_classifier import classify_company
@@ -45,6 +58,21 @@ def test_company_filtering():
     assert official_domain("https://www.linkedin.com/jobs/view/3") == ""
     assert official_domain("https://boards.greenhouse.io/acme") == ""
     assert official_domain("https://acme.myworkdayjobs.com/jobs") == ""
+
+def test_contact_discovery_requires_a_resolved_public_source_url():
+    from enrichment.contact_finder import public_contact_candidates
+    class Search:
+        def search(self, *_args, **_kwargs):
+            return [{"href": "/go/v1/contact", "title": "Recruiter contact",
+                     "body": "recruiter@acme.example"}]
+        def resolve_result_url(self, href, _query):
+            return "https://acme.example/team" if href.startswith("/") else ""
+    result = public_contact_candidates("Acme", "acme.example", Search())
+    assert len(result) == 1
+    assert result[0]["source_url"] == "https://acme.example/team"
+    class Unresolved(Search):
+        def resolve_result_url(self, _href, _query): return ""
+    assert public_contact_candidates("Acme", "acme.example", Unresolved()) == []
 
 def test_classify_job_title_and_reject_irrelevant():
     assert "data_analytics" in classify_title("Data Analyst Intern")
@@ -130,8 +158,20 @@ def test_resume_without_extractable_skills_is_marked_for_review():
     assert selected["path"] == "opaque.pdf"
     assert selected["review_required"] is True
 
+def test_resume_upload_is_pdf_validated_and_saved_without_overwrite(tmp_path):
+    from matching.resume_parser import save_uploaded_resume, ResumeParser
+    first = save_uploaded_resume("my resume.pdf", b"%PDF-1.4\nfixture", "software", tmp_path)
+    second = save_uploaded_resume("my resume.pdf", b"%PDF-1.4\nfixture", "software", tmp_path)
+    assert first == second and first.is_file()
+    assert ResumeParser(tmp_path).scan()["resumes"][0]["category"] == "software"
+    with pytest.raises(ValueError, match="valid PDF"):
+        save_uploaded_resume("resume.pdf", b"not a pdf", "software", tmp_path)
+    with pytest.raises(ValueError, match="role category"):
+        save_uploaded_resume("resume.pdf", b"%PDF-1.4", "unknown", tmp_path)
+
 def test_weighted_score_bounds_and_calculation():
-    assert weighted_score({k: 100 for k in ("skills", "projects", "resume", "role", "location", "eligibility")}) == 100
+    from config import MATCH_WEIGHTS
+    assert weighted_score({k: 100 for k in MATCH_WEIGHTS}) == 100
     assert 0 <= weighted_score({"skills": -5, "projects": 50}) <= 100
 
 def test_job_matcher_scores_and_exposes_missing_skills():
@@ -147,6 +187,17 @@ def test_job_matcher_scores_and_exposes_missing_skills():
     assert result.matching_skills == ["Python", "PyTorch"]
     assert result.missing_skills == ["Kubernetes"]
     assert result.projects == ["ModelBench"]
+
+def test_job_matching_uses_resume_skills_and_explicit_experience_evidence():
+    result = match_job({"title": "Python Backend Intern", "description": "Requires 1 year of experience.",
+                        "experience": "1 year", "categories": ["backend"],
+                        "required_skills": ["Python"], "location": "Remote India"},
+                       resumes=[{"path": "resume.pdf", "category": "backend", "skills": ["Python"],
+                                 "text": "2 years of backend development experience."}],
+                       profile={"skills": [], "preferred_locations": []}, projects=[])
+    assert result.matching_skills == ["Python"]
+    assert result.experience_match == 100
+    assert "explicitly states 2 year(s)" in result.reason
 
 def test_preferred_skill_gaps_are_separate_and_lightly_weighted():
     job = {"title": "Software Intern", "description": "", "categories": ["software"],
@@ -184,7 +235,7 @@ def test_email_generation_uses_verified_links_and_projects():
     assert "https://github.com/damnsunnyy" in draft["body"]
     assert "I can share a suitable resume on request." in draft["body"]
     assert "I have attached" not in draft["body"]
-    assert 100 <= draft["word_count"] <= 150
+    assert 50 <= draft["word_count"] <= 120
 
 def test_email_resume_sentence_matches_attachment_state():
     job = {"title": "Software Engineer Intern", "company": "Example", "categories": ["software"]}
@@ -201,7 +252,7 @@ def test_personalization_excludes_unverified_projects():
 
 def test_database_persistence_and_job_deduplication(local_db):
     job = Job(title="Python Developer Intern", company="Acme", url="https://acme.test/job?utm_campaign=x",
-              categories=["software"], status="DISCOVERED")
+              application_url="https://acme.test/apply", categories=["software"], status="DISCOVERED")
     job_id, created = insert_job(job)
     again, created_again = insert_job(Job(title=job.title, company=job.company, url="https://acme.test/job/",
                                           categories=["software"]))
@@ -209,6 +260,7 @@ def test_database_persistence_and_job_deduplication(local_db):
     database.initialize()
     with connect() as db:
         assert db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
+        assert db.execute("SELECT application_url FROM jobs WHERE id=?", (job_id,)).fetchone()[0] == "https://acme.test/apply"
 
 def test_database_deduplicates_normalized_title_company_location_across_urls(local_db):
     first_id, created = insert_job(Job(title="Python Developer Intern", company="Acme Labs",
@@ -260,7 +312,68 @@ def test_search_engine_uses_bounded_free_search_backends(monkeypatch):
     monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=FakeDDGS))
     assert SearchEngine(timeout=7)._perform_search("Python internship", 4) == [{"title": "Fixture"}]
     assert calls == [("timeout", 7),
-                     ("Python internship", {"max_results": 4, "backend": SEARCH_BACKENDS})]
+                     ("Python internship", {"max_results": 4, "backend": "bing"})]
+
+def test_search_engine_falls_back_per_provider_without_discarding_results(monkeypatch):
+    import sys
+    import types
+    from discovery.search_engine import SearchEngine
+    backends = []
+    class FakeDDGS:
+        def __init__(self, timeout): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def text(self, query, **kwargs):
+            backend = kwargs["backend"]
+            backends.append(backend)
+            if backend == "bing":
+                raise RuntimeError("provider blocked")
+            if backend == "duckduckgo":
+                return [{"title": "Fallback listing"}]
+            raise AssertionError("search should stop at the first provider with results")
+    monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=FakeDDGS))
+    engine = SearchEngine(delay=0)
+    assert engine._perform_search("Python internship", 3) == [{"title": "Fallback listing"}]
+    assert backends == ["bing", "duckduckgo"]
+
+def test_search_engine_ignores_malformed_provider_items_and_uses_fallback(monkeypatch):
+    import sys
+    import types
+    from discovery.search_engine import SearchEngine
+    class FakeDDGS:
+        def __init__(self, timeout): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def text(self, query, **kwargs):
+            if kwargs["backend"] == "bing":
+                return [None, "not a result object"]
+            if kwargs["backend"] == "duckduckgo":
+                return [{"title": "Usable fallback"}]
+            raise AssertionError("unexpected backend")
+    monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=FakeDDGS))
+    engine = SearchEngine(delay=0)
+    assert engine._perform_search("software internship", 2) == [{"title": "Usable fallback"}]
+    assert engine.last_provider_status["bing"]["status"] == "empty"
+
+def test_search_provider_health_records_real_fallback_results(local_db, monkeypatch):
+    import sys
+    import types
+    from discovery.search_engine import SearchEngine
+    class FakeDDGS:
+        def __init__(self, timeout): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def text(self, query, **kwargs):
+            if kwargs["backend"] == "bing":
+                raise RuntimeError("blocked")
+            if kwargs["backend"] == "duckduckgo":
+                return [{"title": "Public listing"}]
+            raise AssertionError("unexpected backend")
+    monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=FakeDDGS))
+    assert SearchEngine(delay=0).search("AI internship", 2) == [{"title": "Public listing"}]
+    health = SearchEngine.provider_health_snapshot()
+    assert health["bing"]["status"] == "error"
+    assert health["duckduckgo"]["status"] == "ok"
 
 def test_brave_cloaked_search_links_resolve_without_following_redirects(local_db, monkeypatch):
     from discovery.search_engine import SearchEngine
@@ -288,6 +401,51 @@ def test_search_result_rejects_aggregator_and_unresolved_relative_urls():
     assert search_result_to_job({"title": "Software Engineer Intern at Acme",
                                  "href": "/go/v1/token"}, "software") is None
 
+def test_jobicy_feed_maps_public_internship_with_source_attribution(local_db, monkeypatch):
+    from discovery.jobicy_search import JobicySearch
+    class Response:
+        def raise_for_status(self): pass
+        def json(self):
+            return {"success": True, "jobs": [{"id": 42, "jobTitle": "Data Analyst Intern",
+                "companyName": "Example Analytics", "url": "https://jobicy.com/jobs/example-analyst-intern",
+                "jobGeo": "APAC", "jobType": ["Internship"],
+                "jobDescription": "<p>Use Python and SQL for data analysis.</p>",
+                "pubDate": "2026-12-13T00:00:00Z"}]}
+    calls = []
+    monkeypatch.setattr("discovery.jobicy_search.requests.get",
+                        lambda url, **kwargs: calls.append((url, kwargs)) or Response())
+    jobs = JobicySearch(timeout=7).fetch()
+    assert len(jobs) == 1
+    assert jobs[0].source_name == "Jobicy public feed"
+    assert jobs[0].source_url == "https://jobicy.com/jobs/example-analyst-intern"
+    assert jobs[0].categories == ["data_analytics"]
+    assert calls[0][1]["params"] == {"count": 100, "geo": "apac", "type": "internship"}
+
+def test_jobicy_retry_honors_retry_after(local_db, monkeypatch):
+    import requests
+    from discovery.jobicy_search import JobicySearch
+    calls, waits = [], []
+    class Response:
+        def __init__(self, status):
+            self.status_code = status
+            self.headers = {"Retry-After": "3"}
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise requests.HTTPError(response=self)
+    monkeypatch.setattr("discovery.jobicy_search.requests.get",
+                        lambda *args, **kwargs: calls.append(1) or Response(429 if len(calls) == 1 else 200))
+    monkeypatch.setattr("discovery.jobicy_search.time.sleep", waits.append)
+    response = JobicySearch()._get({"count": 1})
+    assert response.status_code == 200
+    assert len(calls) == 2 and waits == [3.0]
+
+def test_jobicy_invalid_feed_rows_fail_softly(local_db, monkeypatch):
+    from discovery.jobicy_search import JobicySearch
+    class Response:
+        def json(self): return {"success": True, "jobs": [None, "invalid"]}
+    monkeypatch.setattr(JobicySearch, "_get", lambda *_args, **_kwargs: Response())
+    assert JobicySearch().fetch() == []
+
 def test_career_page_scraper_needs_structured_job_posting_evidence(monkeypatch):
     from discovery.career_page_scraper import CareerPageScraper
     scraper = CareerPageScraper(delay=0)
@@ -298,6 +456,36 @@ def test_career_page_scraper_needs_structured_job_posting_evidence(monkeypatch):
     "description":"Python internship"}</script></html>'''
     monkeypatch.setattr(scraper, "fetch", lambda *_: (200, html))
     assert scraper.inspect_job("https://acme.example/jobs/1").status == "VERIFIED"
+
+def test_career_fetch_records_pending_and_closed_http_statuses(monkeypatch):
+    from discovery.career_page_scraper import CareerPageScraper
+    scraper = CareerPageScraper(delay=0)
+    monkeypatch.setattr(scraper, "_allowed", lambda _url: True)
+    monkeypatch.setattr(scraper, "_public_url", lambda _url: True)
+    class Response:
+        def __init__(self, status):
+            self.status_code = status
+            self.text = "ignored"
+        def raise_for_status(self): pass
+    statuses = iter([202, 410])
+    monkeypatch.setattr(scraper.session, "get", lambda *args, **kwargs: Response(next(statuses)))
+    assert scraper.fetch("https://acme.example/jobs/1") == (202, "")
+    assert scraper.last_status == 202
+    assert scraper.fetch("https://acme.example/jobs/1") == (410, "")
+    assert scraper.last_status == 410
+
+def test_career_scraper_blocks_private_redirect_targets(monkeypatch):
+    from discovery.career_page_scraper import CareerPageScraper
+    scraper = CareerPageScraper(delay=0)
+    requested = []
+    monkeypatch.setattr(scraper, "_allowed", lambda _url: True)
+    monkeypatch.setattr(scraper, "_public_url", lambda url: "127.0.0.1" not in url)
+    class Redirect:
+        status_code = 302
+        headers = {"Location": "http://127.0.0.1/admin"}
+    monkeypatch.setattr(scraper.session, "get", lambda url, **kwargs: requested.append(url) or Redirect())
+    assert scraper.fetch("https://public.example/jobs/1") == (0, "")
+    assert requested == ["https://public.example/jobs/1"]
 
 def test_company_persistence(local_db):
     with connect() as db:
@@ -382,6 +570,22 @@ def test_tampered_approved_content_is_blocked(local_db):
     with connect() as db:
         db.execute("UPDATE email_drafts SET body='Changed after approval' WHERE id=?", (draft_id,))
     with pytest.raises(SafetyError, match="changed"):
+        check_send_allowed(draft_id, _weekday_work_time())
+
+def test_expired_approval_requires_a_fresh_individual_review(local_db):
+    from mailer.safety_checks import SafetyError, check_send_allowed
+    draft_id, *_ = _approved_draft()
+    with connect() as db:
+        db.execute("UPDATE email_drafts SET approved_at='2020-01-01T00:00:00+00:00' WHERE id=?", (draft_id,))
+    with pytest.raises(SafetyError, match="approval expired"):
+        check_send_allowed(draft_id, _weekday_work_time())
+
+def test_approved_email_for_closed_job_is_blocked(local_db):
+    from mailer.safety_checks import SafetyError, check_send_allowed
+    draft_id, _, job_id, _ = _approved_draft()
+    with connect() as db:
+        db.execute("UPDATE jobs SET status='CLOSED' WHERE id=?", (job_id,))
+    with pytest.raises(SafetyError, match="no longer an active opportunity"):
         check_send_allowed(draft_id, _weekday_work_time())
 
 def test_daily_cap_enforcement(local_db):
@@ -582,20 +786,87 @@ def test_all_role_queries_cover_each_category():
 
 def test_ats_connectors_parse_public_board_urls():
     from discovery.ats_job_search import PublicATSSearch
-    greenhouse, lever = PublicATSSearch().handles_from_urls([
+    ats = PublicATSSearch()
+    greenhouse, lever = ats.handles_from_urls([
         "https://boards.greenhouse.io/acme/jobs/123",
         "https://jobs.lever.co/example/abc"])
     assert greenhouse == {"acme"}
     assert lever == {"example"}
+    retry = ats.session.get_adapter("https://").max_retries
+    assert retry.respect_retry_after_header is True
+    assert 429 in retry.status_forcelist
+
+def test_greenhouse_public_feed_confirms_live_listing_and_caches_board(local_db, monkeypatch):
+    from discovery.ats_job_search import PublicATSSearch
+    class Response:
+        status_code = 200
+        def json(self):
+            return {"jobs": [{"id": 123, "title": "Software Engineer Intern",
+                              "absolute_url": "https://boards.greenhouse.io/acme/jobs/123",
+                              "content": "Python internship", "location": {"name": "Remote"}}]}
+    calls = []
+    ats = PublicATSSearch()
+    monkeypatch.setattr(ats, "_get", lambda url, **kwargs: calls.append(url) or Response())
+    checked, job = ats.inspect_url("https://boards.greenhouse.io/acme/jobs/123")
+    assert checked is True
+    assert job.title == "Software Engineer Intern"
+    assert job.status == "VERIFIED"
+    assert job.company == "Unknown company"
+    assert job.application_url == "https://boards.greenhouse.io/acme/jobs/123"
+    checked, missing = ats.inspect_url("https://boards.greenhouse.io/acme/jobs/999")
+    assert checked is True and missing is None
+    assert calls == ["https://boards-api.greenhouse.io/v1/boards/acme/jobs"]
+
+def test_lever_eu_feed_parses_application_link_and_preserves_region(local_db, monkeypatch):
+    from discovery.ats_job_search import PublicATSSearch
+    class Response:
+        status_code = 200
+        def json(self):
+            return [{"id": "abc-123", "text": "Python Backend Intern",
+                     "hostedUrl": "https://jobs.eu.lever.co/acme/abc-123",
+                     "applyUrl": "https://jobs.eu.lever.co/acme/abc-123/apply",
+                     "description": "<p>Backend internship</p>", "descriptionPlain": "Backend internship",
+                     "categories": {"location": "Remote", "commitment": "Internship"}}]
+    calls = []
+    ats = PublicATSSearch()
+    monkeypatch.setattr(ats, "_get", lambda url, **kwargs: calls.append(url) or Response())
+    checked, job = ats.inspect_url("https://jobs.eu.lever.co/acme/abc-123")
+    assert checked and job.status == "VERIFIED"
+    assert job.company == "Unknown company"
+    assert job.application_url.endswith("/apply")
+    assert job.work_mode == ""
+    assert calls == ["https://api.eu.lever.co/v0/postings/acme"]
+
+def test_greenhouse_invalid_feed_is_unavailable_not_a_closed_job(monkeypatch):
+    from discovery.ats_job_search import PublicATSSearch
+    class Response:
+        status_code = 200
+        def json(self): return {"unexpected": "shape"}
+    ats = PublicATSSearch()
+    monkeypatch.setattr(ats, "_get", lambda *_args, **_kwargs: Response())
+    checked, job = ats.inspect_url("https://boards.greenhouse.io/acme/jobs/123")
+    assert checked is False and job is None
 
 def test_jsonld_job_extraction():
     from discovery.job_extractor import parse_job_page
-    html = '''<html><script type="application/ld+json">{"@type":"JobPosting","title":"AI Engineer Intern",
-    "hiringOrganization":{"name":"Acme"},"description":"Python internship","jobLocation":{"address":{"addressLocality":"Pune"}}}</script></html>'''
+    html = '''<html><script type="application/ld+json">{"@type":"https://schema.org/JobPosting","title":"AI Engineer Intern",
+    "hiringOrganization":{"name":"Acme"},"description":"Python internship","skills":"Python; PyTorch",
+    "potentialAction":{"@type":"ApplyAction","target":{"urlTemplate":"https://apply.acme.example/jobs/1"}},
+    "jobLocation":{"address":{"addressLocality":"Pune","addressCountry":"India"}}}</script></html>'''
     job = parse_job_page(html, "https://acme.example/jobs/1")
     assert job.company == "Acme"
-    assert job.location == "Pune"
+    assert job.location == "Pune, India"
+    assert job.required_skills == ["Python", "PyTorch"]
+    assert job.application_url == "https://apply.acme.example/jobs/1"
     assert job.status == "VERIFIED"
+
+def test_search_result_drops_generic_job_category_pages_and_does_not_infer_company_from_host():
+    from discovery.job_extractor import search_result_to_job
+    assert search_result_to_job({"title": "Software Intern", "href": "https://example.com/careers/jobs",
+                                 "body": "Apply now"}, "software internship") is None
+    job = search_result_to_job({"title": "Software Engineer Intern", "href": "https://example.com/job/123",
+                                "body": "Python internship"}, "software internship")
+    assert job.company == "Unknown company"
 
 def test_application_tracker_persistence(local_db):
     from tracking.application_tracker import update_application
@@ -631,7 +902,7 @@ def test_database_backup(local_db):
     backup = database.backup(local_db)
     assert backup.exists()
     with connect(backup) as db:
-        assert db.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 4
+        assert db.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == database.SCHEMA_VERSION
 
 def test_database_migrates_previous_match_schema(tmp_path, monkeypatch):
     import sqlite3
@@ -645,6 +916,17 @@ def test_database_migrates_previous_match_schema(tmp_path, monkeypatch):
     with database.connect(path) as migrated:
         columns = {row["name"] for row in migrated.execute("PRAGMA table_info(job_matches)")}
         assert "missing_preferred_skills" in columns
+        assert "experience_match" in columns
+        assert "application_url" in {row["name"] for row in migrated.execute("PRAGMA table_info(jobs)")}
+
+def test_database_restores_new_columns_on_existing_workspace(local_db):
+    with connect() as db:
+        db.execute("ALTER TABLE jobs DROP COLUMN application_url")
+        db.execute("ALTER TABLE job_matches DROP COLUMN experience_match")
+    database.initialize(local_db)
+    with connect() as db:
+        assert "application_url" in {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+        assert "experience_match" in {row["name"] for row in db.execute("PRAGMA table_info(job_matches)")}
 
 def test_pipeline_match_persists_weighted_results(local_db, monkeypatch):
     import pipeline
@@ -700,6 +982,9 @@ def test_offline_pipeline_discovers_verifies_matches_and_stores_a_draft(local_db
     class OfflineATS:
         def fetch(self, _urls): return []
 
+    class OfflineJobicy:
+        def fetch(self): return []
+
     class OfflineCareerPage:
         def inspect_job(self, url, source_url=""):
             return Job(title="Software Engineer Intern", company="Example Labs", url=url,
@@ -708,6 +993,7 @@ def test_offline_pipeline_discovers_verifies_matches_and_stores_a_draft(local_db
                        required_skills=["Python", "REST APIs"], categories=["software"], status="VERIFIED")
 
     monkeypatch.setattr(pipeline, "PublicATSSearch", OfflineATS)
+    monkeypatch.setattr(pipeline, "JobicySearch", OfflineJobicy)
     monkeypatch.setattr(pipeline, "CareerPageScraper", OfflineCareerPage)
     monkeypatch.setattr(pipeline, "scan_resumes", lambda: {"resumes": [], "report": {"coverage_gaps": []}})
     pipeline.seed_reference_data()
@@ -719,7 +1005,9 @@ def test_offline_pipeline_discovers_verifies_matches_and_stores_a_draft(local_db
         history_count = db.execute("SELECT COUNT(*) FROM search_history").fetchone()[0]
     assert history["source"] == "DDGS"
     assert "startpage" in history["detail"]
-    assert history_count == 2
+    assert history_count == 3
+    with connect() as db:
+        assert db.execute("SELECT 1 FROM search_history WHERE source='Jobicy public API'").fetchone()
     pipeline.add_contact("Example Labs", "recruiter@example.com", "Alex Example", "Recruiter",
                          "https://example.com/team")
 
@@ -743,6 +1031,36 @@ def test_pipeline_and_schedule_once_cli_dispatch_to_offline_runner(local_db, mon
     assert main.main(["schedule", "--once"]) == 0
     assert calls == ["pipeline", "pipeline"]
     assert capsys.readouterr().out.count('"offline": true') == 2
+
+def test_contact_discovery_explains_when_public_evidence_is_missing(local_db, monkeypatch):
+    import pipeline
+    with connect() as db:
+        upsert_company(db, "Acme", "acme.example", "https://acme.example")
+        upsert_company(db, "Unknown Domain Co")
+    class EmptySearch:
+        def search(self, *_args, **_kwargs): return []
+    monkeypatch.setattr("discovery.search_engine.SearchEngine", lambda: EmptySearch())
+    result = pipeline.find_contacts()
+    reasons = {row["company"]: row["reason"] for row in result["company_results"]}
+    assert "No explicitly published" in reasons["Acme"]
+    assert "No employer domain" in reasons["Unknown Domain Co"]
+    assert result["contacts_added"] == 0
+
+def test_pipeline_failure_is_persisted_for_dashboard_diagnostics(local_db, monkeypatch):
+    import pipeline
+    monkeypatch.setattr(pipeline, "discover_jobs", lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("provider unavailable")))
+    with pytest.raises(RuntimeError, match="provider unavailable"):
+        pipeline.run_pipeline()
+    assert database.get_state("pipeline_status") == "FAILED"
+    assert "RuntimeError" in database.get_state("pipeline_last_error")
+
+def test_dashboard_starts_with_empty_workspace_and_review_workflows(local_db):
+    from streamlit.testing.v1 import AppTest
+    app = AppTest.from_file(Path(__file__).resolve().parents[1] / "dashboard" / "app.py",
+                            default_timeout=20).run()
+    assert not app.exception
+    assert {tab.label for tab in app.tabs} >= {"Jobs", "Resumes", "Contacts", "Email drafts",
+                                               "Pipeline & provider health"}
 
 def test_global_pause_blocks_processing(local_db, monkeypatch, tmp_path):
     import pipeline
@@ -777,7 +1095,7 @@ def test_draft_generation_limits_one_contact_per_company(local_db, monkeypatch):
             verification_status,discovered_at) VALUES(?,?,?,?,?,?,?,?,?)""",
             (company_id, "Acme", "Alex Example", "alex@example.com", "alex@example.com", "Recruiter",
              "https://acme.example/team", "PUBLICLY_LISTED_UNVERIFIED", now_iso()))
-    monkeypatch.setattr(pipeline, "verify_job", lambda _job_id: True)
+    monkeypatch.setattr(pipeline, "verify_job", lambda _job_id, **_kwargs: True)
     monkeypatch.setattr(pipeline, "run_matching", lambda: {})
     result = generate_drafts()
     assert result["drafts_created"] == 1
@@ -797,7 +1115,7 @@ def test_draft_generation_excludes_listings_that_fail_fresh_recheck(local_db, mo
             verification_status,discovered_at) VALUES(?,?,?,?,?,?,?)""",
             (company_id, "Acme", "recruiter@acme.example", "recruiter@acme.example",
              "https://acme.example/team", "PUBLICLY_LISTED_UNVERIFIED", now_iso()))
-    monkeypatch.setattr(pipeline, "verify_job", lambda _job_id: False)
+    monkeypatch.setattr(pipeline, "verify_job", lambda _job_id, **_kwargs: False)
     result = pipeline.generate_drafts()
     assert result["drafts_created"] == 0
     with connect() as db:
