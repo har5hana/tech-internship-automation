@@ -966,6 +966,13 @@ def test_matching_and_stats_exclude_skipped_aggregator_jobs(local_db, monkeypatc
 def test_offline_pipeline_discovers_verifies_matches_and_stores_a_draft(local_db, monkeypatch):
     from types import SimpleNamespace
     import pipeline
+    from outreach import email_generator
+    monkeypatch.setattr(email_generator, "load_profile", lambda: {
+        "full_name": "Test Applicant", "email": "applicant@example.com",
+        "signature_title": "Technology Internship Applicant",
+        "github": {"url": "https://github.com/test-applicant", "verified": True},
+        "portfolio": {"url": "https://portfolio.example", "verified": True},
+    })
 
     class OfflineSearch:
         def search_many(self, queries):
@@ -1018,9 +1025,8 @@ def test_offline_pipeline_discovers_verifies_matches_and_stores_a_draft(local_db
         draft = db.execute("SELECT * FROM email_drafts").fetchone()
     assert job["status"] == "DRAFTED"
     assert draft["status"] == "AWAITING_APPROVAL"
-    assert "https://github.com/damnsunnyy" in draft["body"]
-    assert "https://damnsunnyy.github.io/Portfolio/" in draft["body"]
-    assert "https://www.linkedin.com/in/shubham-meghani/" in draft["body"]
+    assert "https://github.com/test-applicant" in draft["body"]
+    assert "https://portfolio.example" in draft["body"]
 
 def test_pipeline_and_schedule_once_cli_dispatch_to_offline_runner(local_db, monkeypatch, capsys):
     import main
